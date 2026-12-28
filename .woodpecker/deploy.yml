@@ -1,15 +1,15 @@
 when:
   - event: [manual, push]
 
-steps:
-  - name: check-vars
-    image: alpine
-    commands:
-      - '[ -n "$IMAGE_TAG" ] || (echo "IMAGE_TAG not set, skipping deploy"; exit 78)'
+# No clone: the deploy step only runs kubectl against the cluster, so the
+# repo checkout (one pod per deploy) is never read.
+skip_clone: true
 
+steps:
   - name: deploy
     image: bitnami/kubectl:latest
     commands:
+      - '[ -n "$IMAGE_TAG" ] || (echo "IMAGE_TAG not set, skipping deploy"; exit 78)'
       - "kubectl set image deployment/insta2spotify frontend=${FRONTEND_IMAGE}:${IMAGE_TAG} backend=${BACKEND_IMAGE}:${IMAGE_TAG} -n insta2spotify"
       - "kubectl rollout status deployment/insta2spotify -n insta2spotify --timeout=300s"
 
