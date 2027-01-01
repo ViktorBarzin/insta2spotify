@@ -13,10 +13,29 @@ env:
   FRONTEND_IMAGE: insta2spotify-frontend
 
 jobs:
-  build-backend:
+  # The next vX.Y.Z from conventional commits, at least a patch, tagged on
+  # Forgejo (ViktorBarzin/actions, release). Both images get X.Y.Z and the
+  # deploy sets it.
+  release:
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    # One release at a time: two builds would compute the same version, and
+    # the second tag push would fail.
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
     outputs:
-      image_tag: ${{ steps.meta.outputs.sha }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: release
+        uses: ViktorBarzin/actions/release@v1.1.0
+        with:
+          forgejo-token: ${{ secrets.FORGEJO_GIT_TOKEN }}
+          forgejo-repo: viktor/insta2spotify
+
+  build-backend:
+    needs: release
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       # On the homelab fallback runner (runner=homelab) the image builds on the
@@ -39,15 +58,15 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: |
+            viktorbarzin/${{ env.BACKEND_IMAGE }}:${{ needs.release.outputs.version }}
             viktorbarzin/${{ env.BACKEND_IMAGE }}:${{ steps.meta.outputs.sha }}
             viktorbarzin/${{ env.BACKEND_IMAGE }}:latest
           cache-from: ${{ inputs.runner != 'homelab' && 'type=gha' || '' }}
           cache-to: ${{ inputs.runner != 'homelab' && 'type=gha,mode=max' || '' }}
 
   build-frontend:
+    needs: release
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
-    outputs:
-      image_tag: ${{ steps.meta.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
       # On the homelab fallback runner (runner=homelab) the image builds on the
@@ -70,13 +89,14 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: |
+            viktorbarzin/${{ env.FRONTEND_IMAGE }}:${{ needs.release.outputs.version }}
             viktorbarzin/${{ env.FRONTEND_IMAGE }}:${{ steps.meta.outputs.sha }}
             viktorbarzin/${{ env.FRONTEND_IMAGE }}:latest
           cache-from: ${{ inputs.runner != 'homelab' && 'type=gha' || '' }}
           cache-to: ${{ inputs.runner != 'homelab' && 'type=gha,mode=max' || '' }}
 
   deploy:
-    needs: [build-backend, build-frontend]
+    needs: [release, build-backend, build-frontend]
     runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - name: Trigger Woodpecker deploy
@@ -86,7 +106,7 @@ jobs:
               "https://ci.viktorbarzin.me/api/repos/88/pipelines" \
               -H "Authorization: Bearer ${{ secrets.WOODPECKER_TOKEN }}" \
               -H "Content-Type: application/json" \
-              -d '{"branch":"master","variables":{"IMAGE_TAG":"${{ needs.build-backend.outputs.image_tag }}","BACKEND_IMAGE":"viktorbarzin/${{ env.BACKEND_IMAGE }}","FRONTEND_IMAGE":"viktorbarzin/${{ env.FRONTEND_IMAGE }}"}}')
+              -d '{"branch":"master","variables":{"IMAGE_TAG":"${{ needs.release.outputs.version }}","BACKEND_IMAGE":"viktorbarzin/${{ env.BACKEND_IMAGE }}","FRONTEND_IMAGE":"viktorbarzin/${{ env.FRONTEND_IMAGE }}"}}')
             if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
               echo "Woodpecker deploy triggered (HTTP $STATUS)"
               exit 0
